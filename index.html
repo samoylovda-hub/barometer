@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Барометр • Тобольск</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: #121417; color: #f0f2f5; padding: 12px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; }
+  
+  .header { background: #1c2026; border-radius: 14px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #2c323b; }
+  .city { font-size: 20px; font-weight: 700; color: #fff; }
+  .sync-badge { font-size: 12px; color: #3fb950; background: #15291e; padding: 4px 10px; border-radius: 20px; border: 1px solid #238636; }
+
+  .top-card { background: linear-gradient(145deg, #1e2633, #171d27); border: 1px solid #2f3b4e; border-radius: 18px; padding: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .temp-side .cond { font-size: 14px; color: #9cb3c9; margin-bottom: 4px; }
+  .temp-side .temp { font-size: 52px; font-weight: 700; line-height: 1; color: #fff; }
+  .temp-side .feels { font-size: 13px; color: #8b949e; margin-top: 8px; }
+
+  .press-box { background: #15291e; border: 2px solid #3fb950; border-radius: 16px; padding: 12px 14px; text-align: center; min-width: 138px; }
+  .press-box.low { background: #2b1619; border-color: #f85149; }
+  .press-box.high { background: #152238; border-color: #58a6ff; }
+  .press-lbl { font-size: 11px; color: #8b949e; letter-spacing: 0.5px; }
+  .press-val { font-size: 36px; font-weight: 700; color: #3fb950; line-height: 1.1; margin: 2px 0; }
+  .press-box.low .press-val { color: #f85149; }
+  .press-box.high .press-val { color: #58a6ff; }
+  .press-unit { font-size: 13px; color: #fff; }
+  .press-stat { font-size: 12px; margin-top: 4px; font-weight: 600; color: #3fb950; }
+  .press-box.low .press-stat { color: #f85149; }
+  .press-box.high .press-stat { color: #58a6ff; }
+
+  .card { background: #1c2026; border: 1px solid #2c323b; border-radius: 18px; padding: 14px; }
+  .card-title { font-size: 12px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
+
+  canvas { width: 100%; height: 150px; display: block; }
+
+  .day-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid #2c323b; }
+  .day-row:first-of-type { border-top: none; padding-top: 2px; }
+  .day-info .d-name { font-size: 15px; font-weight: 600; color: #fff; }
+  .day-info .d-cond { font-size: 12px; color: #8b949e; margin-top: 2px; }
+  .day-vals { display: flex; align-items: center; gap: 14px; }
+  .d-temp { font-size: 15px; font-weight: 700; color: #58a6ff; min-width: 72px; text-align: right; }
+  .d-press { font-size: 15px; font-weight: 700; color: #3fb950; min-width: 64px; text-align: right; }
+  .d-press.low { color: #f85149; }
+  .d-press.high { color: #58a6ff; }
+
+  .ya-link { display: block; text-align: center; background: #22272e; color: #ffcc00; border: 1px solid #30363d; padding: 12px; border-radius: 12px; text-decoration: none; font-size: 14px; font-weight: 600; }
+</style>
+</head>
+<body>
+
+  <div class="header">
+    <div class="city" id="cityName">Тобольск</div>
+    <div class="sync-badge" id="syncStatus">Обновление...</div>
+  </div>
+
+  <div class="top-card">
+    <div class="temp-side">
+      <div class="cond" id="nowCond">Загрузка погоды...</div>
+      <div class="temp" id="nowTemp">--°</div>
+      <div class="feels" id="nowFeels">Ощущается как --° • Ветер -- м/с</div>
+    </div>
+    <div class="press-box" id="pressBox">
+      <div class="press-lbl">ДАВЛЕНИЕ</div>
+      <div class="press-val" id="nowPress">---</div>
+      <div class="press-unit">мм рт. ст.</div>
+      <div class="press-stat" id="pressStat">Ожидание</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">График изменения давления (7 дней)</div>
+    <canvas id="pressChart" width="600" height="240"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Прогноз на 7 дней (температура и давление)</div>
+    <div id="forecastList"></div>
+  </div>
+
+  <a class="ya-link" href="https://yandex.ru/pogoda/tobolsk/details">Открыть подробнее на Яндекс Погоде →</a>
+
+<script>
+  const LAT = 58.1981;
+  const LON = 68.2546;
+
+  function wmoText(code) {
+    if (code === 0) return "Ясно";
+    if (code <= 3) return "Переменная облачность";
+    if (code <= 48) return "Туман, пасмурно";
+    if (code <= 67) return "Осадки";
+    if (code <= 77) return "Снег";
+    if (code <= 86) return "Снегопад";
+    return "Гроза / шторм";
+  }
+
+  function pressClass(mm) {
+    if (mm < 748) return { cls: "low", label: "Циклон (низкое)" };
+    if (mm > 758) return { cls: "high", label: "Антициклон" };
+    return { cls: "", label: "Норма • Стабильно" };
+  }
+
+  async function loadWeather() {
+    const badge = document.getElementById("syncStatus");
+    badge.textContent = "Обновление...";
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,surface_pressure_mean&wind_speed_unit=ms&timezone=auto&forecast_days=7`;
+      const res = await fetch(url);
+      const data = await res.json();
+
+      const cur = data.current;
+      const mmNow = Math.round(cur.surface_pressure * 0.750062);
+      const tNow = Math.round(cur.temperature_2m);
+      const fNow = Math.round(cur.apparent_temperature);
+      const wNow = cur.wind_speed_10m.toFixed(1);
+
+      document.getElementById("nowTemp").textContent = (tNow > 0 ? "+" : "") + tNow + "°";
+      document.getElementById("nowCond").textContent = "Сейчас • " + wmoText(cur.weather_code);
+      document.getElementById("nowFeels").textContent = `Ощущается ${fNow > 0 ? "+" : ""}${fNow}° • Ветер ${wNow} м/с`;
+      document.getElementById("nowPress").textContent = mmNow;
+
+      const pInfo = pressClass(mmNow);
+      const box = document.getElementById("pressBox");
+      box.className = "press-box " + pInfo.cls;
+      document.getElementById("pressStat").textContent = pInfo.label;
+
+      const daily = data.daily;
+      const daysShort = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+      const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+      const chartPts = [];
+      let listHtml = "";
+
+      for (let i = 0; i < daily.time.length; i++) {
+        const dt = new Date(daily.time[i] + "T12:00:00");
+        const dayStr = daysShort[dt.getDay()];
+        const dateLabel = i === 0 ? `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]} (Сегодня)` : `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]}`;
+        const tMax = Math.round(daily.temperature_2m_max[i]);
+        const tMin = Math.round(daily.temperature_2m_min[i]);
+        const pMm = Math.round(daily.surface_pressure_mean[i] * 0.750062);
+        const cond = wmoText(daily.weather_code[i]);
+        const pc = pressClass(pMm).cls;
+
+        chartPts.push({ day: dayStr, val: pMm });
+
+        listHtml += `
+          <div class="day-row">
+            <div class="day-info">
+              <div class="d-name">${dateLabel}</div>
+              <div class="d-cond">${cond}</div>
+            </div>
+            <div class="day-vals">
+              <div class="d-temp">${tMax > 0 ? "+" : ""}${tMax}° / ${tMin > 0 ? "+" : ""}${tMin}°</div>
+              <div class="d-press ${pc}">${pMm} мм</div>
+            </div>
+          </div>`;
+      }
+
+      document.getElementById("forecastList").innerHTML = listHtml;
+      drawChart(chartPts);
+
+      const now = new Date();
+      badge.textContent = "Обновлено в " + now.toTimeString().slice(0, 5);
+    } catch (e) {
+      badge.textContent = "Нет сети";
+      badge.style.color = "#f85149";
+    }
+  }
+
+  function drawChart(pts) {
+    const canvas = document.getElementById("pressChart");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const vals = pts.map(p => p.val);
+    const minV = Math.min(744, ...vals) - 2;
+    const maxV = Math.max(762, ...vals) + 2;
+
+    const padL = 48, padR = 24, padT = 28, padB = 34;
+    const gW = W - padL - padR;
+    const gH = H - padT - padB;
+
+    const getY = v => padT + gH - ((v - minV) / (maxV - minV)) * gH;
+
+    const yNormTop = getY(758);
+    const yNormBot = getY(748);
+    ctx.fillStyle = "rgba(63, 185, 80, 0.12)";
+    ctx.fillRect(padL, yNormTop, gW, yNormBot - yNormTop);
+
+    ctx.font = "bold 16px sans-serif";
+    ctx.textAlign = "right";
+    [minV + 2, Math.round((minV + maxV) / 2), maxV - 2].forEach(v => {
+      const y = getY(v);
+      ctx.strokeStyle = "#2c323b";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.fillStyle = "#8b949e";
+      ctx.fillText(v, padL - 8, y + 5);
+    });
+
+    const stepX = gW / (pts.length - 1);
+    const coords = pts.map((p, i) => ({
+      x: padL + i * stepX,
+      y: getY(p.val),
+      day: p.day,
+      val: p.val
+    }));
+
+    ctx.strokeStyle = "#3fb950";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    coords.forEach((c, i) => i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y));
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    coords.forEach(c => {
+      ctx.fillStyle = c.val < 748 ? "#f85149" : (c.val > 758 ? "#58a6ff" : "#3fb950");
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 16px sans-serif";
+      ctx.fillText(c.val, c.x, c.y - 14);
+
+      ctx.fillStyle = "#8b949e";
+      ctx.font = "16px sans-serif";
+      ctx.fillText(c.day, c.x, H - 8);
+    });
+  }
+
+  window.addEventListener("DOMContentLoaded", loadWeather);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) loadWeather();
+  });
+</script>
+</body>
+</html>
