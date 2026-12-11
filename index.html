@@ -3,14 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>Барометр • Тобольск</title>
+<title>Барометр • Авто-GPS</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { background: #121417; color: #f0f2f5; padding: 12px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; }
   
   .header { background: #1c2026; border-radius: 14px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #2c323b; }
-  .city { font-size: 20px; font-weight: 700; color: #fff; }
-  .sync-badge { font-size: 12px; color: #3fb950; background: #15291e; padding: 4px 10px; border-radius: 20px; border: 1px solid #238636; }
+  .city-wrap { display: flex; align-items: center; gap: 8px; }
+  .city { font-size: 19px; font-weight: 700; color: #fff; }
+  .gps-btn { background: #22272e; border: 1px solid #30363d; color: #58a6ff; font-size: 12px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+  .sync-badge { font-size: 12px; color: #3fb950; background: #15291e; padding: 4px 10px; border-radius: 20px; border: 1px solid #238636; cursor: pointer; }
 
   .top-card { background: linear-gradient(145deg, #1e2633, #171d27); border: 1px solid #2f3b4e; border-radius: 18px; padding: 16px; display: flex; justify-content: space-between; align-items: center; }
   .temp-side .cond { font-size: 14px; color: #9cb3c9; margin-bottom: 4px; }
@@ -50,13 +52,16 @@
 <body>
 
   <div class="header">
-    <div class="city" id="cityName">Тобольск</div>
-    <div class="sync-badge" id="syncStatus">Обновление...</div>
+    <div class="city-wrap">
+      <div class="city" id="cityName">Поиск GPS...</div>
+      <button class="gps-btn" onclick="detectAndLoad(true)">📍 GPS</button>
+    </div>
+    <div class="sync-badge" id="syncStatus" onclick="detectAndLoad(false)">Обновление...</div>
   </div>
 
   <div class="top-card">
     <div class="temp-side">
-      <div class="cond" id="nowCond">Загрузка погоды...</div>
+      <div class="cond" id="nowCond">Определение координат...</div>
       <div class="temp" id="nowTemp">--°</div>
       <div class="feels" id="nowFeels">Ощущается как --° • Ветер -- м/с</div>
     </div>
@@ -69,20 +74,28 @@
   </div>
 
   <div class="card">
-    <div class="card-title">График изменения давления (7 дней)</div>
+    <div class="card-title">График изменения давления (3–7 дней)</div>
     <canvas id="pressChart" width="600" height="240"></canvas>
   </div>
 
   <div class="card">
-    <div class="card-title">Прогноз на 7 дней (температура и давление)</div>
+    <div class="card-title">Прогноз (температура и давление)</div>
     <div id="forecastList"></div>
   </div>
 
-  <a class="ya-link" href="https://yandex.ru/pogoda/tobolsk/details">Открыть подробнее на Яндекс Погоде →</a>
+  <a class="ya-link" id="yaLink" href="https://yandex.ru/pogoda/details">Открыть подробнее на Яндекс Погоде →</a>
 
 <script>
-  const LAT = 58.1981;
-  const LON = 68.2546;
+  // Координаты по умолчанию (Тобольск), если GPS отключён
+  let LAT = parseFloat(localStorage.getItem("saved_lat")) || 58.1981;
+  let LON = parseFloat(localStorage.getItem("saved_lon")) || 68.2546;
+  let CITY = localStorage.getItem("saved_city") || "Тобольск";
+
+  function fetchWithTimeout(url, ms = 4500) {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), ms);
+    return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(id));
+  }
 
   function wmoText(code) {
     if (code === 0) return "Ясно";
@@ -100,71 +113,173 @@
     return { cls: "", label: "Норма • Стабильно" };
   }
 
+  async function resolveCityName(lat, lon) {
+    try {
+      const res = await fetchWithTimeout(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&accept-language=ru`, 3500);
+      const data = await res.json();
+      const addr = data.address || {};
+      const name = addr.city || addr.town || addr.village || addr.county || "Моё местоположение";
+      CITY = name;
+      localStorage.setItem("saved_city", name);
+      document.getElementById("cityName").textContent = name;
+    } catch (e) {
+      document.getElementById("cityName").textContent = `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+    }
+  }
+
+  function detectAndLoad(forceGps) {
+    document.getElementById("cityName").textContent = CITY;
+    document.getElementById("yaLink").href = `https://yandex.ru/pogoda/details?lat=${LAT}&lon=${LON}`;
+
+    if ("geolocation" in navigator) {
+      document.getElementById("syncStatus").textContent = "Поиск GPS...";
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          LAT = pos.coords.latitude;
+          LON = pos.coords.longitude;
+          localStorage.setItem("saved_lat", LAT);
+          localStorage.setItem("saved_lon", LON);
+          document.getElementById("yaLink").href = `https://yandex.ru/pogoda/details?lat=${LAT}&lon=${LON}`;
+          resolveCityName(LAT, LON);
+          loadWeather();
+        },
+        () => {
+          // Если GPS выключен или запрещён — грузим по последним сохранённым координатам
+          loadWeather();
+        },
+        { enableHighAccuracy: false, timeout: 4000, maximumAge: forceGps ? 0 : 600000 }
+      );
+    } else {
+      loadWeather();
+    }
+  }
+
+  async function tryOpenMeteo() {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,surface_pressure_mean&wind_speed_unit=ms&timezone=auto&forecast_days=7`;
+    const res = await fetchWithTimeout(url, 4000);
+    if (!res.ok) throw new Error("Open-Meteo error");
+    const data = await res.json();
+
+    const cur = data.current;
+    const daysShort = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+    const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+    const days = [];
+
+    for (let i = 0; i < data.daily.time.length; i++) {
+      const dt = new Date(data.daily.time[i] + "T12:00:00");
+      const dayStr = daysShort[dt.getDay()];
+      days.push({
+        dayShort: dayStr,
+        dateLabel: i === 0 ? `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]} (Сегодня)` : `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]}`,
+        tMax: Math.round(data.daily.temperature_2m_max[i]),
+        tMin: Math.round(data.daily.temperature_2m_min[i]),
+        pMm: Math.round(data.daily.surface_pressure_mean[i] * 0.750062),
+        cond: wmoText(data.daily.weather_code[i])
+      });
+    }
+
+    return {
+      tNow: Math.round(cur.temperature_2m),
+      fNow: Math.round(cur.apparent_temperature),
+      wNow: cur.wind_speed_10m.toFixed(1),
+      mmNow: Math.round(cur.surface_pressure * 0.750062),
+      condNow: wmoText(cur.weather_code),
+      days
+    };
+  }
+
+  async function tryWttr() {
+    const res = await fetchWithTimeout(`https://wttr.in/${LAT.toFixed(2)},${LON.toFixed(2)}?format=j1&lang=ru`, 5000);
+    if (!res.ok) throw new Error("wttr error");
+    const data = await res.json();
+    const cur = data.current_condition[0];
+    const condNow = (cur.lang_ru && cur.lang_ru[0]) ? cur.lang_ru[0].value : cur.weatherDesc[0].value;
+    if (data.nearest_area && data.nearest_area[0] && data.nearest_area[0].areaName) {
+      const area = data.nearest_area[0].areaName[0].value;
+      if (area && document.getElementById("cityName").textContent.includes(".")) {
+        document.getElementById("cityName").textContent = area;
+      }
+    }
+    const daysShort = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+    const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+    const days = data.weather.map((w, i) => {
+      const dt = new Date(w.date + "T12:00:00");
+      const dayStr = daysShort[dt.getDay()];
+      const hMid = w.hourly[4] || w.hourly[0];
+      const cText = (hMid.lang_ru && hMid.lang_ru[0]) ? hMid.lang_ru[0].value : hMid.weatherDesc[0].value;
+      return {
+        dayShort: dayStr,
+        dateLabel: i === 0 ? `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]} (Сегодня)` : `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]}`,
+        tMax: Math.round(Number(w.maxtempC)),
+        tMin: Math.round(Number(w.mintempC)),
+        pMm: Math.round(Number(hMid.pressure) * 0.750062),
+        cond: cText
+      };
+    });
+
+    return {
+      tNow: Math.round(Number(cur.temp_C)),
+      fNow: Math.round(Number(cur.FeelsLikeC)),
+      wNow: (Number(cur.windspeedKmph) / 3.6).toFixed(1),
+      mmNow: Math.round(Number(cur.pressure) * 0.750062),
+      condNow,
+      days
+    };
+  }
+
   async function loadWeather() {
     const badge = document.getElementById("syncStatus");
     badge.textContent = "Обновление...";
+    badge.style.color = "#3fb950";
+
+    let weatherData = null;
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,surface_pressure_mean&wind_speed_unit=ms&timezone=auto&forecast_days=7`;
-      const res = await fetch(url);
-      const data = await res.json();
-
-      const cur = data.current;
-      const mmNow = Math.round(cur.surface_pressure * 0.750062);
-      const tNow = Math.round(cur.temperature_2m);
-      const fNow = Math.round(cur.apparent_temperature);
-      const wNow = cur.wind_speed_10m.toFixed(1);
-
-      document.getElementById("nowTemp").textContent = (tNow > 0 ? "+" : "") + tNow + "°";
-      document.getElementById("nowCond").textContent = "Сейчас • " + wmoText(cur.weather_code);
-      document.getElementById("nowFeels").textContent = `Ощущается ${fNow > 0 ? "+" : ""}${fNow}° • Ветер ${wNow} м/с`;
-      document.getElementById("nowPress").textContent = mmNow;
-
-      const pInfo = pressClass(mmNow);
-      const box = document.getElementById("pressBox");
-      box.className = "press-box " + pInfo.cls;
-      document.getElementById("pressStat").textContent = pInfo.label;
-
-      const daily = data.daily;
-      const daysShort = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
-      const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-
-      const chartPts = [];
-      let listHtml = "";
-
-      for (let i = 0; i < daily.time.length; i++) {
-        const dt = new Date(daily.time[i] + "T12:00:00");
-        const dayStr = daysShort[dt.getDay()];
-        const dateLabel = i === 0 ? `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]} (Сегодня)` : `${dayStr}, ${dt.getDate()} ${months[dt.getMonth()]}`;
-        const tMax = Math.round(daily.temperature_2m_max[i]);
-        const tMin = Math.round(daily.temperature_2m_min[i]);
-        const pMm = Math.round(daily.surface_pressure_mean[i] * 0.750062);
-        const cond = wmoText(daily.weather_code[i]);
-        const pc = pressClass(pMm).cls;
-
-        chartPts.push({ day: dayStr, val: pMm });
-
-        listHtml += `
-          <div class="day-row">
-            <div class="day-info">
-              <div class="d-name">${dateLabel}</div>
-              <div class="d-cond">${cond}</div>
-            </div>
-            <div class="day-vals">
-              <div class="d-temp">${tMax > 0 ? "+" : ""}${tMax}° / ${tMin > 0 ? "+" : ""}${tMin}°</div>
-              <div class="d-press ${pc}">${pMm} мм</div>
-            </div>
-          </div>`;
+      weatherData = await tryOpenMeteo();
+    } catch (e1) {
+      try {
+        weatherData = await tryWttr();
+      } catch (e2) {
+        badge.textContent = "Нет связи • Повторить";
+        badge.style.color = "#f85149";
+        document.getElementById("nowCond").textContent = "Сервер погоды недоступен. Нажмите ссылку Яндекса ниже.";
+        return;
       }
-
-      document.getElementById("forecastList").innerHTML = listHtml;
-      drawChart(chartPts);
-
-      const now = new Date();
-      badge.textContent = "Обновлено в " + now.toTimeString().slice(0, 5);
-    } catch (e) {
-      badge.textContent = "Нет сети";
-      badge.style.color = "#f85149";
     }
+
+    const { tNow, fNow, wNow, mmNow, condNow, days } = weatherData;
+    document.getElementById("nowTemp").textContent = (tNow > 0 ? "+" : "") + tNow + "°";
+    document.getElementById("nowCond").textContent = "Сейчас • " + condNow;
+    document.getElementById("nowFeels").textContent = `Ощущается ${fNow > 0 ? "+" : ""}${fNow}° • Ветер ${wNow} м/с`;
+    document.getElementById("nowPress").textContent = mmNow;
+
+    const pInfo = pressClass(mmNow);
+    const box = document.getElementById("pressBox");
+    box.className = "press-box " + pInfo.cls;
+    document.getElementById("pressStat").textContent = pInfo.label;
+
+    const chartPts = [];
+    let listHtml = "";
+    days.forEach(d => {
+      const pc = pressClass(d.pMm).cls;
+      chartPts.push({ day: d.dayShort, val: d.pMm });
+      listHtml += `
+        <div class="day-row">
+          <div class="day-info">
+            <div class="d-name">${d.dateLabel}</div>
+            <div class="d-cond">${d.cond}</div>
+          </div>
+          <div class="day-vals">
+            <div class="d-temp">${d.tMax > 0 ? "+" : ""}${d.tMax}° / ${d.tMin > 0 ? "+" : ""}${d.tMin}°</div>
+            <div class="d-press ${pc}">${d.pMm} мм</div>
+          </div>
+        </div>`;
+    });
+
+    document.getElementById("forecastList").innerHTML = listHtml;
+    drawChart(chartPts);
+
+    const now = new Date();
+    badge.textContent = "Обновлено в " + now.toTimeString().slice(0, 5);
   }
 
   function drawChart(pts) {
@@ -203,7 +318,7 @@
       ctx.fillText(v, padL - 8, y + 5);
     });
 
-    const stepX = gW / (pts.length - 1);
+    const stepX = pts.length > 1 ? gW / (pts.length - 1) : 0;
     const coords = pts.map((p, i) => ({
       x: padL + i * stepX,
       y: getY(p.val),
@@ -237,9 +352,9 @@
     });
   }
 
-  window.addEventListener("DOMContentLoaded", loadWeather);
+  window.addEventListener("DOMContentLoaded", () => detectAndLoad(false));
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) loadWeather();
+    if (!document.hidden) detectAndLoad(false);
   });
 </script>
 </body>
