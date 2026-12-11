@@ -1,4 +1,4 @@
-name: Build Barometer APK
+name: Build Barometer Release APK
 on:
   push:
     branches: [ main ]
@@ -16,7 +16,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Build Android App
+      - name: Build Signed Release APK
         run: |
           mkdir -p www assets
           cp index.html www/
@@ -30,17 +30,28 @@ jobs:
 
           sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" \/>/' android/app/src/main/AndroidManifest.xml
 
+          # Снижаем минимальную версию Android до 5.1 (API 22) для поддержки любых старых и новых телефонов
+          sed -i 's/minSdkVersion = .*/minSdkVersion = 22/' android/variables.gradle
+
           cat << 'EOF' >> android/app/build.gradle
           dependencies {
               implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
           }
           EOF
 
+          # Генерируем постоянный ключ подписи и подписываем релизный APK (v1 + v2 + v3)
+          keytool -genkey -v -keystore release.keystore -alias barometer -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=Barometer, OU=Dev, O=Home, L=Tobolsk, S=Tyumen, C=RU"
+
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
+
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
+          $BUILD_TOOLS/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks ../release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out ../Barometer-release.apk app-aligned.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Barometer-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Barometer-release-apk
+          path: Barometer-release.apk
+
